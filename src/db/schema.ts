@@ -2,6 +2,7 @@ import { defineRelations } from "drizzle-orm";
 import {
 	boolean,
 	index,
+	integer,
 	numeric,
 	pgTable,
 	text,
@@ -88,12 +89,42 @@ export const verification = pgTable(
 	(table) => [index("verification_identifier_idx").on(table.identifier)],
 );
 
+// Owned by the @better-auth/passkey plugin. Property names must match the
+// plugin's field names (credentialID, publicKey, ...) — the Drizzle adapter
+// maps by property, not by column name.
+export const passkey = pgTable(
+	"passkey",
+	{
+		id: uuid("id").primaryKey(),
+		name: text("name"),
+		publicKey: text("public_key").notNull(),
+		userId: uuid("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		credentialID: text("credential_id").notNull().unique(),
+		counter: integer("counter").notNull(),
+		deviceType: text("device_type").notNull(),
+		backedUp: boolean("backed_up").notNull(),
+		transports: text("transports"),
+		createdAt: timestamp("created_at"),
+		aaguid: text("aaguid"),
+	},
+	(table) => [index("passkey_userId_idx").on(table.userId)],
+);
+
 export const authRelations = defineRelations(
-	{ user, session, account, verification },
+	{ user, session, account, verification, passkey },
 	(r) => ({
 		user: {
 			sessions: r.many.session(),
 			accounts: r.many.account(),
+			passkeys: r.many.passkey(),
+		},
+		passkey: {
+			user: r.one.user({
+				from: r.passkey.userId,
+				to: r.user.id,
+			}),
 		},
 		session: {
 			user: r.one.user({

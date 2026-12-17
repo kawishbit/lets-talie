@@ -12,6 +12,14 @@ const ADMIN_ROUTES = [
 	"/approve-transactions",
 ];
 const MUTATING_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"]);
+// Passkey endpoints that change stored credentials. Sign-in
+// (generate-authenticate-options / verify-authentication) stays open.
+const PASSKEY_MUTATION_PATHS = new Set([
+	"/api/auth/passkey/generate-register-options",
+	"/api/auth/passkey/verify-registration",
+	"/api/auth/passkey/update-passkey",
+	"/api/auth/passkey/delete-passkey",
+]);
 
 export const onRequest = defineMiddleware(async (context, next) => {
 	const { pathname } = context.url;
@@ -27,6 +35,18 @@ export const onRequest = defineMiddleware(async (context, next) => {
 	) {
 		return Response.json(
 			{ error: "Demo mode: this action is disabled." },
+			{ status: 403 },
+		);
+	}
+
+	// Demo mode: the shared demo account must not collect passkeys. These live
+	// under /api/auth (exempt above), so block them explicitly.
+	if (
+		import.meta.env.PUBLIC_DEMO_MODE === "true" &&
+		PASSKEY_MUTATION_PATHS.has(pathname)
+	) {
+		return Response.json(
+			{ error: "Demo mode: passkeys are disabled." },
 			{ status: 403 },
 		);
 	}

@@ -62,9 +62,16 @@ const isDemoUser =
 					</div>
 				</div>
 				<div class="flex items-center gap-3">
-					<span class="hidden nav:block text-sm text-muted truncate max-w-50">
+					<a
+						href="/account"
+						title="Account & passkeys"
+						class:list={[
+							"hidden nav:block text-sm truncate max-w-50 hover:text-ink transition-colors",
+							pathname === "/account" ? "text-ink" : "text-muted",
+						]}
+					>
 						{user.email}
-					</span>
+					</a>
 					{/* Dark mode toggle */}
 					<button
 						id="theme-toggle"
@@ -162,6 +169,14 @@ const isDemoUser =
 							</a>
 						</>
 					)}
+					<a
+						href="/account"
+						class:list={navClass(
+							pathname === "/account",
+						)}
+					>
+						Account
+					</a>
 					<p class="mt-2 pt-3 border-t border-hairline text-sm text-muted truncate">
 						{user.email}
 					</p>

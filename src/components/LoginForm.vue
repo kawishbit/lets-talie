@@ -1,15 +1,98 @@
 <script setup lang="ts">
-	import { ref } from "vue";
+	import { onMounted, ref } from "vue";
+	import IconKeyRound from "~icons/lucide/key-round";
 	import { authClient } from "../lib/auth-client";
+	import {
+		conditionalUiAvailable,
+		dismissPasskeyOffer,
+		passkeyErrorMessage,
+		passkeyOfferDismissed,
+		passkeysSupported,
+	} from "../lib/passkey-support";
 
 	const email = ref("");
 	const otp = ref("");
 	const loading = ref(false);
-	const step = ref<"email" | "otp">("email");
+	const step = ref<"email" | "otp" | "offer-passkey">("email");
 	const error = ref("");
 	const demoLoading = ref(false);
+	// Set on mount, not during SSR, so hydration markup matches.
+	const canUsePasskeys = ref(false);
+	const passkeyLoading = ref(false);
 
 	const isDemoMode = import.meta.env.PUBLIC_DEMO_MODE === "true";
+
+	function goToDashboard() {
+		window.location.href = "/dashboard";
+	}
+
+	/**
+	 * Passkey autofill: the browser (or 1Password's extension) lists saved
+	 * passkeys in the email field's dropdown. The promise stays pending until
+	 * the user picks one, or until a modal passkey request aborts it.
+	 */
+	async function startPasskeyAutofill() {
+		if (isDemoMode || !(await conditionalUiAvailable())) return;
+		const result = await authClient.signIn.passkey({ autoFill: true });
+		if (result?.data) {
+			goToDashboard();
+			return;
+		}
+		const message = passkeyErrorMessage(result?.error, "sign-in");
+		if (message && step.value === "email") error.value = message;
+	}
+
+	onMounted(() => {
+		canUsePasskeys.value = !isDemoMode && passkeysSupported();
+		void startPasskeyAutofill();
+	});
+
+	async function handlePasskeySignIn() {
+		passkeyLoading.value = true;
+		error.value = "";
+
+		// Starting a modal request aborts the pending autofill request (the
+		// WebAuthn client allows only one at a time), so 1Password / the OS
+		// sheet can take over.
+		const result = await authClient.signIn.passkey();
+
+		if (result?.data) {
+			goToDashboard();
+			return;
+		}
+
+		passkeyLoading.value = false;
+		error.value = passkeyErrorMessage(result?.error, "sign-in") ?? "";
+		// Re-arm autofill so the dropdown still offers passkeys after a cancel.
+		void startPasskeyAutofill();
+	}
+
+	/**
+	 * After an email-code sign-in, offer to add a passkey once — only when the
+	 * browser supports it, the user has none yet, and they haven't said no.
+	 */
+	async function shouldOfferPasskey(): Promise<boolean> {
+		if (!canUsePasskeys.value || passkeyOfferDismissed()) return false;
+		const { data } = await authClient.passkey.listUserPasskeys();
+		return Array.isArray(data) && data.length === 0;
+	}
+
+	async function handleAddPasskey() {
+		passkeyLoading.value = true;
+		error.value = "";
+		const result = await authClient.passkey.addPasskey();
+		passkeyLoading.value = false;
+		if (result?.data) {
+			goToDashboard();
+			return;
+		}
+		error.value = passkeyErrorMessage(result?.error, "register") ?? "";
+	}
+
+	function handleSkipPasskey() {
+		dismissPasskeyOffer();
+		goToDashboard();
+	}
 
 	async function handleDemoLogin() {
 		demoLoading.value = true;
@@ -22,7 +105,7 @@
 		});
 
 		if (res.ok) {
-			window.location.href = "/dashboard";
+			goToDashboard();
 			return;
 		}
 
@@ -62,12 +145,18 @@
 			otp: otp.value.trim(),
 		});
 
-		loading.value = false;
-
 		if (result.error) {
+			loading.value = false;
 			error.value = result.error.message ?? "Invalid code. Please try again.";
+			return;
+		}
+
+		const offer = await shouldOfferPasskey().catch(() => false);
+		loading.value = false;
+		if (offer) {
+			step.value = "offer-passkey";
 		} else {
-			window.location.href = "/dashboard";
+			goToDashboard();
 		}
 	}
 
@@ -113,7 +202,7 @@
 				id="email"
 				v-model="email"
 				type="email"
-				autocomplete="email"
+				autocomplete="username webauthn"
 				placeholder="you@example.com"
 				required
 				:disabled="loading"
@@ -130,7 +219,58 @@
 		>
 			{{ loading ? 'Sending…' : 'Send login code' }}
 		</button>
+
+		<template v-if="canUsePasskeys">
+			<div
+				class="flex items-center gap-3 text-xs text-muted font-mono uppercase tracking-widest"
+				aria-hidden="true"
+			>
+				<span class="h-px flex-1 bg-hairline"></span>
+				or
+				<span class="h-px flex-1 bg-hairline"></span>
+			</div>
+
+			<button
+				type="button"
+				:disabled="passkeyLoading || loading"
+				@click="handlePasskeySignIn"
+				class="w-full flex items-center justify-center gap-2 border border-hairline py-3 rounded-full text-[15px] font-[480] tracking-[-0.01em] hover:bg-surface transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+			>
+				<IconKeyRound class="w-4 h-4" aria-hidden="true" />
+				{{ passkeyLoading ? 'Waiting for passkey…' : 'Sign in with a passkey' }}
+			</button>
+		</template>
 	</form>
+
+	<div v-else-if="step === 'offer-passkey'" class="flex flex-col gap-4">
+		<div class="bg-(--color-block-mint) rounded-2xl px-6 py-5 text-center">
+			<p class="font-[540] text-base mb-1">Skip the code next time</p>
+			<p class="text-sm text-label font-[330]">
+				Add a passkey and sign in with Face ID, Touch ID, Windows Hello or a
+				password manager like 1Password.
+			</p>
+		</div>
+
+		<p v-if="error" class="text-sm text-red-600">{{ error }}</p>
+
+		<button
+			type="button"
+			:disabled="passkeyLoading"
+			@click="handleAddPasskey"
+			class="w-full bg-ink text-canvas py-3 rounded-full text-[15px] font-[480] tracking-[-0.01em] hover:opacity-80 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+		>
+			{{ passkeyLoading ? 'Waiting for passkey…' : 'Add a passkey' }}
+		</button>
+
+		<button
+			type="button"
+			:disabled="passkeyLoading"
+			@click="handleSkipPasskey"
+			class="text-sm text-label font-[330] hover:text-ink transition-colors cursor-pointer disabled:opacity-40"
+		>
+			Not now
+		</button>
+	</div>
 
 	<form v-else @submit.prevent="handleOtpSubmit" class="flex flex-col gap-4">
 		<div

@@ -23,6 +23,10 @@ test("user signs in with email + OTP and lands on the dashboard", async ({
 	await page.locator("#otp").fill(otp);
 	await page.getByRole("button", { name: "Sign in" }).click();
 
+	// First code sign-in in a passkey-capable browser offers to add a passkey
+	// (covered in passkey-flow.spec.ts); decline it here.
+	await page.getByRole("button", { name: "Not now" }).click();
+
 	await page.waitForURL("/dashboard");
 	await expect(page.getByText("Your balance")).toBeVisible();
 });

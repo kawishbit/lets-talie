@@ -4,12 +4,12 @@ import { sql } from "drizzle-orm";
 
 export { db };
 
-let counter = 0;
-
 /** Deterministic-ish unique id for seeded rows, readable in failure output. */
 export function uid(prefix: string): string {
-	counter += 1;
-	return `${prefix}-${Date.now().toString(36)}-${counter}-${Math.random().toString(36).slice(2, 8)}`;
+	// Every id column is a native `uuid`, so ids must be real UUIDs; the
+	// prefix only documents intent at the call site.
+	void prefix;
+	return crypto.randomUUID();
 }
 
 /**
@@ -19,7 +19,7 @@ export function uid(prefix: string): string {
  */
 export async function resetDb(): Promise<void> {
 	await db.execute(
-		sql`TRUNCATE TABLE "transactions", "transaction_categories", "verification", "account", "session", "user" RESTART IDENTITY CASCADE`,
+		sql`TRUNCATE TABLE "transactions", "transaction_categories", "verification", "passkey", "account", "session", "user" RESTART IDENTITY CASCADE`,
 	);
 }
 

@@ -19,6 +19,7 @@ describe("migrations", () => {
 		expect(tableNames).toEqual(
 			[
 				"account",
+				"passkey",
 				"session",
 				"transaction_categories",
 				"transactions",

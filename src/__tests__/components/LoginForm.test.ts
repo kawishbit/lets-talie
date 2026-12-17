@@ -9,14 +9,38 @@ vi.mock("@lib/auth-client", () => ({
 			request: vi.fn(),
 			verifyOtp: vi.fn(),
 		},
+		signIn: { passkey: vi.fn() },
+		passkey: { addPasskey: vi.fn(), listUserPasskeys: vi.fn() },
 	},
 }));
 
 const mockRequest = vi.mocked(authClient.passwordlessBundle.request);
 const mockVerifyOtp = vi.mocked(authClient.passwordlessBundle.verifyOtp);
+const mockSignInPasskey = vi.mocked(authClient.signIn.passkey);
+const mockAddPasskey = vi.mocked(authClient.passkey.addPasskey);
+const mockListPasskeys = vi.mocked(authClient.passkey.listUserPasskeys);
+
+/** Pretend the browser supports WebAuthn (jsdom doesn't). */
+function stubWebAuthn({ conditional = false } = {}) {
+	vi.stubGlobal("isSecureContext", true);
+	vi.stubGlobal(
+		"PublicKeyCredential",
+		Object.assign(() => {}, {
+			isConditionalMediationAvailable: () => Promise.resolve(conditional),
+		}),
+	);
+}
+
+function stubLocation() {
+	const location = { href: "" };
+	vi.stubGlobal("location", location);
+	return location;
+}
 
 beforeEach(() => {
 	vi.stubEnv("PUBLIC_DEMO_MODE", "false");
+	vi.clearAllMocks();
+	localStorage.clear();
 });
 
 afterEach(() => {
@@ -114,5 +138,126 @@ describe("LoginForm", () => {
 
 		expect(wrapper.text()).toContain("Continue as Demo");
 		expect(wrapper.find("#email").exists()).toBe(false);
+	});
+
+	describe("passkeys", () => {
+		it("hides the passkey button when the browser lacks WebAuthn", async () => {
+			const wrapper = mount(LoginForm);
+			await flushPromises();
+			expect(wrapper.text()).not.toContain("Sign in with a passkey");
+		});
+
+		it("marks the email field for passkey autofill", () => {
+			const wrapper = mount(LoginForm);
+			expect(wrapper.find("#email").attributes("autocomplete")).toBe(
+				"username webauthn",
+			);
+		});
+
+		it("signs in with a passkey and redirects to the dashboard", async () => {
+			stubWebAuthn();
+			const location = stubLocation();
+			mockSignInPasskey.mockResolvedValue({ data: { session: {} } } as never);
+
+			const wrapper = mount(LoginForm);
+			await flushPromises();
+			const button = wrapper
+				.findAll("button")
+				.find((b) => b.text().includes("Sign in with a passkey"));
+			expect(button).toBeDefined();
+			await button?.trigger("click");
+			await flushPromises();
+
+			expect(mockSignInPasskey).toHaveBeenCalledWith();
+			expect(location.href).toBe("/dashboard");
+		});
+
+		it("stays quiet when the user cancels the passkey prompt", async () => {
+			stubWebAuthn();
+			mockSignInPasskey.mockResolvedValue({
+				data: null,
+				error: { code: "AUTH_CANCELLED", message: "Auth cancelled" },
+			} as never);
+
+			const wrapper = mount(LoginForm);
+			await flushPromises();
+			const button = wrapper
+				.findAll("button")
+				.find((b) => b.text().includes("Sign in with a passkey"));
+			await button?.trigger("click");
+			await flushPromises();
+
+			expect(wrapper.find(".text-red-600").exists()).toBe(false);
+		});
+
+		it("starts autofill sign-in when conditional UI is available", async () => {
+			stubWebAuthn({ conditional: true });
+			mockSignInPasskey.mockReturnValue(new Promise(() => {}) as never);
+
+			mount(LoginForm);
+			await flushPromises();
+
+			expect(mockSignInPasskey).toHaveBeenCalledWith({ autoFill: true });
+		});
+
+		async function signInWithCode() {
+			mockRequest.mockResolvedValue({ error: null } as never);
+			mockVerifyOtp.mockResolvedValue({ error: null } as never);
+			const wrapper = mount(LoginForm);
+			await flushPromises();
+			await wrapper.find("#email").setValue("user@example.com");
+			await wrapper.find("form").trigger("submit.prevent");
+			await flushPromises();
+			await wrapper.find("#otp").setValue("123456");
+			await wrapper.find("form").trigger("submit.prevent");
+			await flushPromises();
+			return wrapper;
+		}
+
+		it("offers to add a passkey after a code sign-in when the user has none", async () => {
+			stubWebAuthn();
+			const location = stubLocation();
+			mockListPasskeys.mockResolvedValue({ data: [] } as never);
+			mockAddPasskey.mockResolvedValue({ data: { id: "pk1" } } as never);
+
+			const wrapper = await signInWithCode();
+			expect(wrapper.text()).toContain("Skip the code next time");
+			expect(location.href).toBe("");
+
+			const add = wrapper
+				.findAll("button")
+				.find((b) => b.text().includes("Add a passkey"));
+			await add?.trigger("click");
+			await flushPromises();
+
+			expect(mockAddPasskey).toHaveBeenCalled();
+			expect(location.href).toBe("/dashboard");
+		});
+
+		it("remembers 'Not now' and skips the offer next time", async () => {
+			stubWebAuthn();
+			const location = stubLocation();
+			mockListPasskeys.mockResolvedValue({ data: [] } as never);
+
+			const wrapper = await signInWithCode();
+			const skip = wrapper
+				.findAll("button")
+				.find((b) => b.text().includes("Not now"));
+			await skip?.trigger("click");
+			expect(location.href).toBe("/dashboard");
+
+			location.href = "";
+			await signInWithCode();
+			expect(location.href).toBe("/dashboard");
+		});
+
+		it("skips the offer when the user already has a passkey", async () => {
+			stubWebAuthn();
+			const location = stubLocation();
+			mockListPasskeys.mockResolvedValue({ data: [{ id: "pk1" }] } as never);
+
+			await signInWithCode();
+			expect(location.href).toBe("/dashboard");
+		});
 	});
 });

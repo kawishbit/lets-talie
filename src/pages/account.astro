@@ -1,0 +1,58 @@
+---
+import { desc, eq } from "drizzle-orm";
+import PasskeyManager from "../components/PasskeyManager.vue";
+import { db } from "../db/database";
+import { passkey } from "../db/schema";
+import Layout from "../layouts/Layout.astro";
+
+if (!Astro.locals.user) {
+	return Astro.redirect("/login");
+}
+const currentUser = Astro.locals.user;
+
+const isDemoUser =
+	import.meta.env.PUBLIC_DEMO_MODE === "true" &&
+	currentUser.email === import.meta.env.DEMO_USER_EMAIL;
+
+const rows = await db
+	.select({
+		id: passkey.id,
+		name: passkey.name,
+		backedUp: passkey.backedUp,
+		createdAt: passkey.createdAt,
+	})
+	.from(passkey)
+	.where(eq(passkey.userId, currentUser.id))
+	.orderBy(desc(passkey.createdAt));
+
+const initialPasskeys = rows.map((p) => ({
+	id: p.id,
+	name: p.name,
+	backedUp: p.backedUp,
+	createdAt: p.createdAt?.toISOString() ?? null,
+}));
+---
+
+<Layout title="Account">
+	<div class="max-w-3xl mx-auto px-4 xs:px-6 py-10">
+		<div class="mb-8">
+			<p class="font-mono text-xs uppercase tracking-widest text-muted mb-2">
+				Account
+			</p>
+			<h1
+				class="text-[clamp(1.75rem,5vw,2.5rem)] font-[340] leading-none tracking-[-0.03em] break-words"
+			>
+				{currentUser.name || currentUser.email}
+			</h1>
+			<p class="text-sm text-muted font-[330] mt-2 break-all">
+				{currentUser.email}
+			</p>
+		</div>
+
+		<PasskeyManager
+			client:load
+			initialPasskeys={initialPasskeys}
+			readOnly={isDemoUser}
+		/>
+	</div>
+</Layout>

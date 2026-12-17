@@ -211,6 +211,35 @@ describe("middleware", () => {
 			expect(res.status).toBe(200);
 		});
 
+		it("blocks passkey registration and management in demo mode", async () => {
+			vi.stubEnv("PUBLIC_DEMO_MODE", "true");
+			mockGetSession.mockResolvedValue({
+				user: { id: "demo", role: "user" },
+				session: { id: "s1" },
+			} as never);
+			for (const [path, method] of [
+				["/api/auth/passkey/generate-register-options", "GET"],
+				["/api/auth/passkey/verify-registration", "POST"],
+				["/api/auth/passkey/update-passkey", "POST"],
+				["/api/auth/passkey/delete-passkey", "POST"],
+			]) {
+				const { context } = makeContext(path, { method });
+				const res = (await onRequest(context as never, next)) as Response;
+				expect(res.status, path).toBe(403);
+			}
+		});
+
+		it("still allows passkey sign-in in demo mode", async () => {
+			vi.stubEnv("PUBLIC_DEMO_MODE", "true");
+			mockGetSession.mockResolvedValue(null);
+			const { context } = makeContext(
+				"/api/auth/passkey/verify-authentication",
+				{ method: "POST" },
+			);
+			const res = (await onRequest(context as never, next)) as Response;
+			expect(res.status).toBe(200);
+		});
+
 		it("allows GET API requests through in demo mode", async () => {
 			vi.stubEnv("PUBLIC_DEMO_MODE", "true");
 			mockGetSession.mockResolvedValue({
